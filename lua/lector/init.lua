@@ -2106,14 +2106,8 @@ function M.setup(options)
   vim.api.nvim_create_augroup(group_name, { clear = true })
   create_autocmd("TermResponse", function(event)
     local response = event.data and event.data.sequence or vim.v.termresponse
-    if not state.enabled then
-      return
-    end
-    local changed, permission = protocol.receive_capabilities(response, event.data and event.data.chan)
-    if permission == "disabled" then
-      state.active = false
-      state.automatic_reading = false
-    elseif changed and not state.command_output_fallback and activate_semantic_policy(false, true)
+    if state.enabled and protocol.receive_capabilities(response, event.data and event.data.chan)
+      and not state.command_output_fallback and activate_semantic_policy(false, true)
       and not state.last_buffer_announcement then
       announce_buffer()
     end

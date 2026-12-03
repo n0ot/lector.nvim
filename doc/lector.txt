@@ -289,7 +289,7 @@ are feature-detected and have bounded fallbacks.
 Semantic output requires a token from a single attached UI. A disabled view
 or a receiver without token support uses ordinary terminal reading. Lector
 announces the first activation. When you toggle the view back on in Lector,
-the plugin automatically obtains a fresh token and resumes semantic reading.
+semantic reading resumes immediately with the same token.
 
 Protocol specification: https://github.com/n0ot/lector.nvim/blob/master/PROTOCOL.md
 Lector screen reader: https://github.com/n0ot/lector

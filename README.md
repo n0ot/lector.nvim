@@ -20,9 +20,8 @@ use the URL ranges marked by Neovim or its plugins. On startup, UI changes,
 resume, and focus gain, the plugin asks the terminal for a session token. Lector announces “application accessibility enabled”
 when Neovim first activates the session. Disabled views and receivers without token support use ordinary terminal
 reading. The plugin pauses semantic output while multiple Neovim UIs are attached.
-With a negotiated receiver, the plugin checks the view’s permission every
-half second. Turning accessibility back on in Lector resumes semantic
-reading in the open file.
+Lector’s accessibility toggle mutes or resumes the current session locally.
+The plugin continues using the negotiated token while the file stays open.
 
 Plugin authors can pass ordered UTF-8 byte spans to `require("lector").say`.
 For example, `require("lector").say("see here", {{4, 8}})` marks “here” as a link.

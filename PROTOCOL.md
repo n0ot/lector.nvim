@@ -30,7 +30,9 @@ then prefixes every command below with `<token>;`. A missing token or reply,
 or a `disabled=1` response, leaves ordinary screen reading in effect.
 
 The consumer announces the first activation. Repeated enable requests in the
-same session preserve policy. Screen changes, resets, user disable, and
+same session preserve policy and the user’s local mute. While muted, the
+consumer tracks the producer’s policy and discards its speech. Toggling
+requires no message to the producer. Screen changes, resets, and
 `end` invalidate the token. Query again before resuming semantic output.
 
 ## Commands
