@@ -170,6 +170,17 @@ local function editor_owns_current_context(buftype)
   })
 end
 
+-- A temporary editor handoff restores both reading policies within the same
+-- session. Only ending ownership invalidates the token and rearms Lector's
+-- activation announcement.
+local function yield_reading()
+  if state.active then
+    protocol.send("set;auto=1;cursor=1")
+  end
+  state.active = false
+  state.automatic_reading = false
+end
+
 local function activate_semantic_policy(force, reassert)
   if not state.enabled or next(state.ui_transactions) ~= nil then
     return false
@@ -197,7 +208,7 @@ local function activate_semantic_policy(force, reassert)
   end
   state.terminal_fallback = false
   if not force and not editor_owns_current_context(ok and buftype or "") then
-    M.deactivate()
+    yield_reading()
     return false
   end
   if state.active and not state.automatic_reading and not reassert then
@@ -214,9 +225,8 @@ function M.activate()
 end
 
 function M.deactivate()
-  if state.active then
-    protocol.send("end")
-  end
+  protocol.send("end")
+  protocol.reset_capabilities()
   state.active = false
   state.automatic_reading = false
 end
@@ -282,7 +292,7 @@ end
 
 local context_menu = context_menu_module.new({
   activate = function() return M.activate() end,
-  deactivate = function() return M.deactivate() end,
+  deactivate = yield_reading,
   enabled = function() return state.enabled end,
   input = function(keys) return vim.api.nvim_input(keys) end,
   menus = menus,
@@ -420,7 +430,7 @@ local function install_ui_function(name, callback_position)
     local transaction = {}
     state.ui_transactions[transaction] = true
     close_all_menus()
-    M.deactivate()
+    yield_reading()
 
     arguments[callback_position] = function(...)
       finish_ui_transaction(transaction)
@@ -1295,10 +1305,13 @@ local function announce_buffer()
   if announcement_key == state.last_buffer_announcement then
     return
   end
-  state.last_buffer_announcement = announcement_key
   local name = vim.api.nvim_buf_get_name(current.buffer)
   name = name == "" and "unnamed buffer" or vim.fn.fnamemodify(name, ":t")
-  send_speech(name)
+  if send_speech(name) then
+    state.last_buffer_announcement = announcement_key
+  else
+    state.last_buffer_announcement = nil
+  end
 end
 
 local function schedule_buffer_announcement()
@@ -1756,7 +1769,7 @@ local function attach_input_listener()
     if not restored_output
       and not editor_owns_current_context(ok_buftype and buftype or "")
     then
-      M.deactivate()
+      yield_reading()
       schedule_floating_window_scan()
       return
     end
@@ -2093,7 +2106,11 @@ function M.setup(options)
   vim.api.nvim_create_augroup(group_name, { clear = true })
   create_autocmd("TermResponse", function(event)
     local response = event.data and event.data.sequence or vim.v.termresponse
-    protocol.receive_capabilities(response, event.data and event.data.chan)
+    if state.enabled and protocol.receive_capabilities(response, event.data and event.data.chan)
+      and not state.command_output_fallback and activate_semantic_policy(false, true)
+      and not state.last_buffer_announcement then
+      announce_buffer()
+    end
   end)
   create_autocmd({ "VimEnter", "UIEnter", "UILeave", "VimResume", "FocusGained" }, function()
     if state.enabled then
@@ -2101,7 +2118,6 @@ function M.setup(options)
       activate_semantic_policy(false, true)
     end
   end)
-  create_autocmd("FocusLost", protocol.reset_capabilities)
   create_autocmd("ShellCmdPost", function()
     if not state.command_output_fallback then
       M.activate()
@@ -2207,7 +2223,7 @@ function M.setup(options)
         begin_automatic_output_fallback()
       else
         state.command_output_fallback = true
-        M.deactivate()
+        yield_reading()
       end
     else
       M.activate()
@@ -2261,7 +2277,6 @@ function M.setup(options)
   end, { force = true })
   pcall(vim.api.nvim_create_user_command, "LectorAccessibilityDisable", function()
     state.enabled = false
-    protocol.reset_capabilities()
     invalidate_deferred_work()
     close_all_menus()
     M.deactivate()

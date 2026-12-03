@@ -16,9 +16,12 @@ return control to the screen reader.
 Blank lines use Lector's blank cue when the terminal advertises it, with
 “blank” as the spoken fallback. Line reads identify links at their location
 in the text. Horizontal cursor movement identifies entry into a link. Both
-use the URL ranges marked by Neovim or its plugins. The plugin checks for optional commands on
-startup, UI changes, resume, and focus gain. With several attached Neovim
-UIs, it uses spoken messages so every terminal can understand them.
+use the URL ranges marked by Neovim or its plugins. On startup, UI changes,
+resume, and focus gain, the plugin asks the terminal for a session token. Lector announces “application accessibility enabled”
+when Neovim first activates the session. Disabled views and receivers without token support use ordinary terminal
+reading. The plugin pauses semantic output while multiple Neovim UIs are attached.
+After re-enabling the view in Lector, use `:LectorAccessibilityEnable` to
+negotiate again from Neovim.
 
 Plugin authors can pass ordered UTF-8 byte spans to `require("lector").say`.
 For example, `require("lector").say("see here", {{4, 8}})` marks “here” as a link.
@@ -161,8 +164,8 @@ transaction is treated as an implementation detail. Opaque Lua mapping
 callbacks temporarily allow automatic output reading while keeping cursor
 tracking suppressed; semantic policy resumes when the callback returns, or
 remains yielded if Neovim stops at a pager or hit-enter prompt. If the callback
-instead enters a focused floating or prompt UI, lector.nvim sends protocol
-`end` and leaves both terminal reading features available until editor focus
+instead enters a focused floating or prompt UI, lector.nvim temporarily enables
+both terminal reading features until editor focus
 returns.
 
 The plugin yields its complete policy while `vim.ui.select()` or
