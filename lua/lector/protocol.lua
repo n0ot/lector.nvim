@@ -9,8 +9,10 @@ local maximum_message_bytes = 4096
 local maximum_links = 32
 local next_query_id = 0
 local pending_query
-local pending_channel
+local session_channel
 local capabilities = {}
+local enabled = false
+local query_on_activation = true
 
 local function hex_encode(text)
   return (text:gsub(".", function(character)
@@ -49,11 +51,33 @@ function M.normalize(text)
   return limit_utf8(text, maximum_speech_bytes)
 end
 
-function M.send(payload)
-  if not M.available() then
+local function transmit(payload)
+  if not M.available() or #prefix + #payload + #terminator > maximum_message_bytes then
     return false
   end
   return pcall(vim.api.nvim_ui_send, prefix .. payload .. terminator)
+end
+
+local function single_channel()
+  local uis = vim.api.nvim_list_uis()
+  return #uis == 1 and uis[1].chan or nil
+end
+
+function M.send(payload)
+  local token = capabilities.token
+  if not token or single_channel() ~= session_channel then
+    if query_on_activation and payload:sub(1, 4) == "set;" then
+      M.query_capabilities()
+    end
+    return false
+  end
+  if not enabled then
+    if payload:sub(1, 4) ~= "set;" or not transmit(token .. ";enable") then
+      return false
+    end
+    enabled = true
+  end
+  return transmit(token .. ";" .. payload)
 end
 
 function M.supports_inline_links()
@@ -113,7 +137,7 @@ local function send_speech(command, text, links)
     local annotated, mapped = normalize_links(tostring(text or ""), links)
     local encoded = hex_encode(annotated)
     local header = command .. "links="
-    local budget = maximum_message_bytes - #prefix - #header - 1 - #encoded - #terminator
+    local budget = maximum_message_bytes - #prefix - #capabilities.token - 1 - #header - 1 - #encoded - #terminator
     local markers = {}
     for _, range in ipairs(mapped) do
       local marker = ("%d-%d"):format(range[1], range[2])
@@ -137,21 +161,23 @@ end
 
 function M.reset_capabilities()
   pending_query = nil
-  pending_channel = nil
+  session_channel = nil
   capabilities = {}
+  enabled = false
+  query_on_activation = true
 end
 
 function M.query_capabilities()
   M.reset_capabilities()
   -- nvim_ui_send broadcasts. One receiver's response cannot vouch for others.
-  local uis = vim.api.nvim_list_uis()
-  if #uis ~= 1 then
+  query_on_activation = false
+  session_channel = single_channel()
+  if not session_channel then
     return false
   end
-  pending_channel = uis[1].chan
   next_query_id = next_query_id + 1
   pending_query = tostring(next_query_id)
-  if M.send("query;" .. pending_query) then
+  if transmit("query;" .. pending_query) then
     return true
   end
   pending_query = nil
@@ -159,13 +185,13 @@ function M.query_capabilities()
 end
 
 function M.receive_capabilities(sequence, channel)
-  if type(sequence) ~= "string" or (channel and channel ~= pending_channel) then
+  if type(sequence) ~= "string" or (channel and channel ~= session_channel) then
     return false
   end
   -- Neovim passes the response without its terminating ST.
   sequence = sequence:gsub("\27\\$", "")
   local id, fields = sequence:match("^\27_Lector;A11y;1;capabilities;(%d+);([%w_=,;-]+)$")
-  if not id or id ~= pending_query then
+  if not id or id ~= pending_query or single_channel() ~= session_channel then
     return false
   end
   local reported = {}
@@ -176,8 +202,12 @@ function M.receive_capabilities(sequence, channel)
     end
     reported[name] = value
   end
-  capabilities = reported
   pending_query = nil
+  if reported.disabled or not reported.token or #reported.token ~= 32
+    or not reported.token:match("^[0-9a-f]+$") then
+    return false
+  end
+  capabilities = reported
   return true
 end
 

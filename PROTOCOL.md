@@ -19,6 +19,20 @@ consumer must claim only a complete, exact message in a version it supports.
 Unknown, malformed, incomplete, and oversized messages have no protocol
 effect.
 
+## Negotiation
+
+After entering its terminal screen, the producer sends `query;<id>`, where
+the ID is 1 to 32 ASCII digits. The consumer replies in the same APC envelope
+with `capabilities;<id>;cue=blank;link=1;inline=link;token=<token>`. The
+token is 32 lowercase hexadecimal digits and belongs to that terminal view.
+The producer matches the outstanding query ID and UI, sends `<token>;enable`,
+then prefixes every command below with `<token>;`. A missing token or reply,
+or a `disabled=1` response, leaves ordinary screen reading in effect.
+
+The consumer announces the first activation. Repeated enable requests in the
+same session preserve policy. Screen changes, resets, user disable, and
+`end` invalidate the token. Query again before resuming semantic output.
+
 ## Commands
 
 ```text
@@ -61,13 +75,10 @@ A compatible terminal screen reader should:
 Ordinary drawing operations are not session resets. SGR reset, erase display,
 cursor addressing, and routine screen redraws must not end the session.
 
-### Optional commands and capability discovery
+### Optional commands
 
-A producer can send `query;<id>` using the version 1 APC envelope. The ID is
-1 to 32 ASCII digits. A supporting consumer returns
-`capabilities;<id>;cue=blank;link=1;inline=link` in the same envelope to the querying view.
-The producer matches the ID to its current request and ignores unrecognized
-capability keys. The `cue` value is a comma-separated list of cue names.
+The producer ignores unrecognized capability keys. The `cue` value is a
+comma-separated list of cue names.
 
 - `cue;blank;<hex-encoded UTF-8>` requests the blank tone and supplies
   spoken fallback. An empty fallback requests silence if the tone is unavailable.
@@ -84,10 +95,8 @@ when tones are unavailable. Producers use ordinary `say` and `line` with
 receivers that omit this capability.
 
 Producers use optional commands only after the corresponding capability is
-advertised. A missing reply leaves the original `say` and `line` behavior
-available. Capability replies describe command support; the consumer applies
-the user's current tone preference and speech host support to each request.
-The protocol has no authentication or heartbeat.
+advertised. The consumer applies the user's current tone preference and
+speech host support to each request.
 
 ## Producer guidance
 

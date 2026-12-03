@@ -17,8 +17,11 @@ import time
 from pathlib import Path
 
 
+PREFIX = b"\x1b_Lector;A11y;1;"
+TOKEN = b"0123456789abcdef" * 2
+QUERY = re.compile(re.escape(PREFIX) + rb"query;(\d+)\x1b\\")
 APC = re.compile(
-    rb"\x1b_Lector;A11y;1;(?:say;([0-9a-f]+)|line;indent=\d+;([0-9a-f]+)|"
+    re.escape(PREFIX + TOKEN + b";") + rb"(?:say;([0-9a-f]+)|line;indent=\d+;([0-9a-f]+)|"
     rb"(set;auto=[01];cursor=[01]|end))\x1b\\"
 )
 NVIM = os.environ.get("LECTOR_NVIM", "nvim")
@@ -74,6 +77,8 @@ class Nvim:
         os.set_blocking(master, False)
         self.output = bytearray()
         self.events: list[str] = []
+        self._query_offset = 0
+        self.capabilities = b";token=" + TOKEN
         self._parsed = 0
         self._terminal_query_tail = b""
 
@@ -95,6 +100,10 @@ class Nvim:
             if not chunk:
                 break
             self.output.extend(chunk)
+            for match in QUERY.finditer(self.output, self._query_offset):
+                self._query_offset = match.end()
+                if self.capabilities is not None:
+                    os.write(self.master, PREFIX + b"capabilities;" + match[1] + self.capabilities + b"\x1b\\")
             query_data = self._terminal_query_tail + chunk
             old_tail_length = len(self._terminal_query_tail)
             for query, response in TERMINAL_QUERY_RESPONSES:
@@ -169,6 +178,7 @@ class Nvim:
         )
 
     def clear(self) -> None:
+        self._query_offset = 0
         self.output.clear()
         self.events.clear()
         self._parsed = 0
@@ -189,27 +199,36 @@ class Nvim:
 
 def check_capability_negotiation(runtime: Path, state_home: Path) -> None:
     session = Nvim(runtime, state_home)
-    query = re.compile(rb"\x1b_Lector;A11y;1;query;(\d+)\x1b\\")
+    session.capabilities = b";disabled=1"
     try:
+        session.wait_for_output(PREFIX + b"query;")
+        session.send(b"j")
+        assert not re.search(re.escape(PREFIX) + rb"(?!query;)", session.output)
+        session.capabilities = b";token=" + TOKEN
+        session.send(b":LectorAccessibilityEnable\r")
         session.wait_for_event("unnamed buffer")
-        startup_ids = query.findall(session.output)
+        enable = session.output.index(PREFIX + TOKEN + b";enable")
+        policy = session.output.index(PREFIX + TOKEN + b";set;")
+        speech = session.output.index(PREFIX + TOKEN + b";say;")
+        assert enable < policy < speech
+        startup_ids = QUERY.findall(session.output)
         assert startup_ids, "no capability query at startup"
         session.send(b":call setline(1, ['start', '', 'tail'])\rgg")
         session.clear()
         session.send(b"j")
         session.wait_for_event("blank")
-        assert not query.search(session.output), "cursor movement retried negotiation"
+        assert not QUERY.search(session.output), "cursor movement retried negotiation"
 
+        session.capabilities = b";token=" + TOKEN + b";cue=blank;link=1;inline=link"
         session.send(b"k\x1b[O")
         session.clear()
         session.send(b"\x1b[I")
-        focus_ids = query.findall(session.output)
+        focus_ids = QUERY.findall(session.output)
         assert focus_ids and focus_ids[-1] not in startup_ids, "focus did not query again"
         session.wait_for_event("set;auto=0;cursor=0")
-        session.send(b"\x1b_Lector;A11y;1;capabilities;" + focus_ids[-1] + b";cue=blank;link=1;inline=link\x1b\\")
         session.clear()
         session.send(b"j")
-        session.wait_for_output(b"\x1b_Lector;A11y;1;cue;blank;indent=0;626c616e6b\x1b\\")
+        session.wait_for_output(PREFIX + TOKEN + b";cue;blank;indent=0;626c616e6b\x1b\\")
         assert "blank" not in session.events, "negotiated cue duplicated the legacy fallback"
 
         session.send(
@@ -218,7 +237,7 @@ def check_capability_negotiation(runtime: Path, state_home: Path) -> None:
         )
         session.clear()
         session.send(b"l")
-        session.wait_for_output(b"\x1b_Lector;A11y;1;say-link;61\x1b\\")
+        session.wait_for_output(PREFIX + TOKEN + b";say-link;61\x1b\\")
         session.clear()
         session.send(b"l")
         session.wait_for_event("i")
@@ -226,21 +245,25 @@ def check_capability_negotiation(runtime: Path, state_home: Path) -> None:
         session.send(b"k")
         session.clear()
         session.send(b"j")
-        session.wait_for_output(b"\x1b_Lector;A11y;1;line;indent=0;links=1-3;7461696c\x1b\\")
+        session.wait_for_output(PREFIX + TOKEN + b";line;indent=0;links=1-3;7461696c\x1b\\")
         session.clear()
         session.send(b":lua require('lector').say('see here', {{4,8}})\r")
-        session.wait_for_output(b"\x1b_Lector;A11y;1;say;links=4-8;7365652068657265\x1b\\")
+        session.wait_for_output(PREFIX + TOKEN + b";say;links=4-8;7365652068657265\x1b\\")
         session.send(b":LectorAccessibilityDisable\r")
+        session.wait_for_event("end")
         session.clear()
         session.send(b"\x1b[O\x1b[I")
-        assert not query.search(session.output), "disabled plugin queried on focus"
+        assert not QUERY.search(session.output), "disabled plugin queried on focus"
+        fresh_token = b"f" * 32
+        session.capabilities = b";token=" + fresh_token
         session.send(b":LectorAccessibilityEnable\r")
-        assert query.search(session.output), "enable did not negotiate again"
+        assert QUERY.search(session.output), "enable did not negotiate again"
+        session.wait_for_output(PREFIX + fresh_token + b";enable")
         session.send(b"gg")
         session.clear()
         session.send(b"j")
-        session.wait_for_event("blank")
-        assert b"cue;blank;" not in session.output, "enable reused a stale capability"
+        session.wait_for_output(PREFIX + fresh_token + b";line;indent=0;626c616e6b")
+        assert TOKEN not in session.output, "enable reused the previous token"
     finally:
         session.close()
 
@@ -417,9 +440,9 @@ def main() -> int:
             session.send(b"Q")
             session.wait_for_output(b"Code actions:")
             session.wait_for_output(b"first action")
-            session.wait_for_event("end")
+            session.wait_for_event("set;auto=1;cursor=1")
             session.pump(0.2)
-            if session.events != ["set;auto=1;cursor=0", "end"]:
+            if session.events != ["set;auto=1;cursor=0", "set;auto=1;cursor=1"]:
                 raise AssertionError(
                     f"selector reclaimed semantic policy before closing: {session.events!r}"
                 )
@@ -442,9 +465,9 @@ def main() -> int:
             session.clear()
             session.send(b"Q")
             session.wait_for_output(b"custom interactive UI")
-            session.wait_for_event("end")
+            session.wait_for_event("set;auto=1;cursor=1")
             session.pump(0.2)
-            if session.events != ["set;auto=1;cursor=0", "end"]:
+            if session.events != ["set;auto=1;cursor=0", "set;auto=1;cursor=1"]:
                 raise AssertionError(
                     f"focused Lua UI did not restore screen-reader defaults: "
                     f"{session.events!r}"
@@ -461,7 +484,7 @@ def main() -> int:
             session.send(b"q")
             session.wait_for_event("set;auto=0;cursor=0")
             session.pump(0.2)
-            if "set;auto=1;cursor=0" in session.events or "end" in session.events:
+            if "set;auto=1;cursor=0" in session.events or "set;auto=1;cursor=1" in session.events:
                 raise AssertionError(
                     f"closing Lua UI briefly reclaimed output fallback: "
                     f"{session.events!r}"
@@ -476,9 +499,9 @@ def main() -> int:
             session.clear()
             session.send(b"Q")
             session.wait_for_output(b"Custom input:")
-            session.wait_for_event("end")
+            session.wait_for_event("set;auto=1;cursor=1")
             session.pump(0.2)
-            if session.events != ["set;auto=1;cursor=0", "end"]:
+            if session.events != ["set;auto=1;cursor=0", "set;auto=1;cursor=1"]:
                 raise AssertionError(
                     f"vim.ui.input did not retain screen-reader ownership: "
                     f"{session.events!r}"
@@ -627,7 +650,7 @@ def main() -> int:
             session.send(b"d")
             session.wait_for_event("e")
             semantic = [event for event in session.events if event not in {
-                "end", "set;auto=0;cursor=0"
+                "set;auto=1;cursor=1", "set;auto=0;cursor=0"
             }]
             if semantic != ["e"]:
                 raise AssertionError(
@@ -660,7 +683,7 @@ def main() -> int:
                 raise AssertionError("terminal reading started after suggestions rendered")
             valid_spelling_handoffs = (
                 ["set;auto=1;cursor=0"],
-                ["set;auto=1;cursor=0", "end"],
+                ["set;auto=1;cursor=0", "set;auto=1;cursor=1"],
             )
             if session.events not in valid_spelling_handoffs:
                 raise AssertionError(
@@ -672,7 +695,7 @@ def main() -> int:
             session.pump(0.2)
             valid_spelling_lifecycles = (
                 ["set;auto=1;cursor=0", "set;auto=0;cursor=0"],
-                ["set;auto=1;cursor=0", "end", "set;auto=0;cursor=0"],
+                ["set;auto=1;cursor=0", "set;auto=1;cursor=1", "set;auto=0;cursor=0"],
             )
             if session.events not in valid_spelling_lifecycles:
                 raise AssertionError(
@@ -781,7 +804,7 @@ def main() -> int:
             session.send(b"p")
             session.wait_for_event("pasted one")
             semantic = [event for event in session.events if event not in {
-                "end", "set;auto=0;cursor=0"
+                "set;auto=1;cursor=1", "set;auto=0;cursor=0"
             }]
             if semantic != ["pasted one"]:
                 raise AssertionError(f"put had competing announcements: {session.events!r}")
@@ -840,7 +863,7 @@ def main() -> int:
                 raise AssertionError(f"Parent submenu was not reachable: {session.events!r}")
             session.clear()
             session.send(b"\r")
-            session.wait_for_event("end")
+            session.wait_for_event("set;auto=1;cursor=1")
             session.send(b"\x1b\x1b")
             session.wait_for_event("set;auto=0;cursor=0")
             session.pump(0.2)
@@ -853,7 +876,7 @@ def main() -> int:
             session.clear()
             session.send(b"echo 'pty visible output'\r")
             session.wait_for_output(b"pty visible output")
-            if "end" not in session.events:
+            if "set;auto=1;cursor=1" not in session.events:
                 raise AssertionError(f"command output did not enter ordinary reading: {session.events!r}")
 
             session.clear()
@@ -881,7 +904,7 @@ def main() -> int:
             spelling_session.wait_for_event_prefix("Change tesst to. 1, test")
             spelling_session.pump(0.2)
             if any(
-                event in {"set;auto=1;cursor=0", "end"}
+                event in {"set;auto=1;cursor=0", "set;auto=1;cursor=1"}
                 for event in spelling_session.events
             ):
                 raise AssertionError(
@@ -896,7 +919,7 @@ def main() -> int:
             spelling_session.wait_for_output(b'Change "tesst" to:')
             spelling_session.wait_for_event_prefix("Change tesst to. 1, test")
             if any(
-                event in {"set;auto=1;cursor=0", "end"}
+                event in {"set;auto=1;cursor=0", "set;auto=1;cursor=1"}
                 for event in spelling_session.events
             ):
                 raise AssertionError(

@@ -22,6 +22,22 @@ local function decode(payload)
   end))
 end
 
+local original_list_uis = vim.api.nvim_list_uis
+local uis = { { chan = 8 } }
+vim.api.nvim_list_uis = function() return uis end
+local token = string.rep("ab", 16)
+local wire = "\27_Lector;A11y;1;" .. token .. ";"
+assert(protocol.query_capabilities())
+equal("\27_Lector;A11y;1;query;1\27\\", sent)
+assert(protocol.receive_capabilities("\27_Lector;A11y;1;capabilities;1;token=" .. token, 8))
+local previous
+vim.api.nvim_ui_send = function(value)
+  previous, sent = sent, value
+end
+assert(protocol.send("set;auto=0;cursor=0"))
+equal(wire .. "enable\27\\", previous)
+equal(wire .. "set;auto=0;cursor=0\27\\", sent)
+
 -- Punctuation belongs to the consumer, regardless of apparent markup syntax.
 for _, text in ipairs({
   [[!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~]],
@@ -33,9 +49,9 @@ for _, text in ipairs({
 }) do
   equal(text, protocol.normalize(text))
   assert(protocol.say(text))
-  equal(text, decode(assert(sent:match("^\27_Lector;A11y;1;say;(%x+)\27\\$"))))
+  equal(text, decode(assert(sent:match("^" .. wire .. "say;(%x+)\27\\$"))))
   assert(protocol.line(text, 4))
-  equal(text, decode(assert(sent:match("^\27_Lector;A11y;1;line;indent=4;(%x+)\27\\$"))))
+  equal(text, decode(assert(sent:match("^" .. wire .. "line;indent=4;(%x+)\27\\$"))))
 end
 
 equal("```lua local value = `x` ```",
@@ -47,37 +63,41 @@ equal(false, protocol.line(" \n", 0))
 equal(string.rep("a", 2000), protocol.normalize(string.rep("a", 2001)))
 equal(string.rep("a", 1999), protocol.normalize(string.rep("a", 1999) .. "é"))
 
-local original_list_uis = vim.api.nvim_list_uis
-local uis = { { chan = 8 } }
-vim.api.nvim_list_uis = function() return uis end
 assert(protocol.query_capabilities())
-equal("\27_Lector;A11y;1;query;1\27\\", sent)
-local reply = "\27_Lector;A11y;1;capabilities;1;cue=blank;link=1"
+local query = sent
+equal(false, protocol.say("pending"))
+equal(query, sent)
+local reply = "\27_Lector;A11y;1;capabilities;2;cue=blank;link=1;token=" .. token
 equal(false, protocol.receive_capabilities(reply, 9))
 assert(protocol.receive_capabilities(reply, 8))
+assert(protocol.send("set;auto=0;cursor=0"))
 assert(protocol.blank_line(0))
-equal("\27_Lector;A11y;1;cue;blank;indent=0;626c616e6b\27\\", sent)
+equal(wire .. "cue;blank;indent=0;626c616e6b\27\\", sent)
 
 uis[2] = { chan = 9 }
+equal(false, protocol.say("private"))
 equal(false, protocol.query_capabilities())
 equal(false, protocol.receive_capabilities(reply, 8))
-assert(protocol.blank_line(0))
-equal("\27_Lector;A11y;1;line;indent=0;626c616e6b\27\\", sent)
+equal(false, protocol.blank_line(0))
 uis[2] = nil
+for _, fields in ipairs({"disabled=1", "link=1", "token=bad", "token=" .. string.rep("A", 32)}) do
+  assert(protocol.query_capabilities())
+  local id = assert(sent:match("query;(%d+)"))
+  equal(false, protocol.receive_capabilities("\27_Lector;A11y;1;capabilities;" .. id .. ";" .. fields, 8))
+  equal(false, protocol.send("set;auto=0;cursor=0"))
+end
 assert(protocol.query_capabilities())
+local id = assert(sent:match("query;(%d+)"))
 equal(false, protocol.receive_capabilities(reply, 8))
-assert(protocol.receive_capabilities(reply:gsub("capabilities;1;", "capabilities;2;"), 8))
-assert(protocol.line("x y", 0, { { 2, 3 } }))
-equal("\27_Lector;A11y;1;line;indent=0;782079\27\\", sent)
-assert(protocol.query_capabilities())
-assert(protocol.receive_capabilities("\27_Lector;A11y;1;capabilities;3;inline=link", 8))
+assert(protocol.receive_capabilities("\27_Lector;A11y;1;capabilities;" .. id .. ";inline=link;token=" .. token, 8))
+assert(protocol.send("set;auto=0;cursor=0"))
 assert(protocol.say("a\té end", { { 2, 4 }, { 5, 8 } }))
-equal("\27_Lector;A11y;1;say;links=2-4,5-8;6120c3a920656e64\27\\", sent)
+equal(wire .. "say;links=2-4,5-8;6120c3a920656e64\27\\", sent)
 assert(protocol.line("a é end", 2, { { 2, 4 }, { 5, 8 } }))
-equal("\27_Lector;A11y;1;line;indent=2;links=2-4,5-8;6120c3a920656e64\27\\", sent)
+equal(wire .. "line;indent=2;links=2-4,5-8;6120c3a920656e64\27\\", sent)
 local wide = "  a" .. string.rep(" ", 2000) .. "end  "
 assert(protocol.line(wide, 2, { { 2, 3 }, { 2003, 2006 } }))
-equal("\27_Lector;A11y;1;line;indent=2;links=0-1,2-5;6120656e64\27\\", sent)
+equal(wire .. "line;indent=2;links=0-1,2-5;6120656e64\27\\", sent)
 vim.api.nvim_list_uis = original_list_uis
 vim.api.nvim_ui_send = original_ui_send
 print("lector.nvim protocol tests passed")

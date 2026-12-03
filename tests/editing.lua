@@ -3,6 +3,7 @@
 local script = debug.getinfo(1, "S").source:sub(2)
 local root = vim.fs.dirname(vim.fs.dirname(script))
 vim.opt.runtimepath:prepend(root)
+dofile(root .. "/tests/semantic_transport.lua")
 
 local original_ui_send = vim.api.nvim_ui_send
 local original_on_key = vim.on_key
@@ -78,7 +79,7 @@ end
 
 local function ended()
   for _, value in ipairs(sent) do
-    if value == "\27_Lector;A11y;1;end\27\\" then
+    if value == "\27_Lector;A11y;1;set;auto=1;cursor=1\27\\" then
       return true
     end
   end

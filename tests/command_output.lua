@@ -3,6 +3,7 @@
 local script = debug.getinfo(1, "S").source:sub(2)
 local root = vim.fs.dirname(vim.fs.dirname(script))
 vim.opt.runtimepath:prepend(root)
+dofile(root .. "/tests/semantic_transport.lua")
 
 local original_ui_send = vim.api.nvim_ui_send
 local original_on_key = vim.on_key
@@ -131,7 +132,7 @@ vim.api.nvim_exec_autocmds("ModeChanged", {
   modeline = false,
 })
 equal(
-  { "end" },
+  { "set;auto=1;cursor=1" },
   protocol_commands(),
   "an unknown future mode fails open to ordinary screen reading"
 )
@@ -144,7 +145,7 @@ vim.api.nvim_exec_autocmds("ModeChanged", {
 })
 equal(
   {
-    "end",
+    "set;auto=1;cursor=1",
     "set;auto=0;cursor=0",
     "say;6e6f726d616c",
   },
@@ -170,12 +171,12 @@ clear()
 enter_command_line()
 clear()
 leave_command_line(false)
-equal({ "end" }, protocol_commands(), "executed Ex command enables ordinary terminal reading")
+equal({ "set;auto=1;cursor=1" }, protocol_commands(), "executed Ex command enables ordinary terminal reading")
 
 input_listener("x")
 vim.api.nvim_exec_autocmds("TextChanged", { modeline = false })
 equal(
-  { "end", "set;auto=0;cursor=0" },
+  { "set;auto=1;cursor=1", "set;auto=0;cursor=0" },
   protocol_commands(),
   "a semantic edit reclaims policy after the input output handoff"
 )
@@ -202,7 +203,7 @@ leave_command_line(false)
 input_listener("\r")
 vim.wait(20)
 equal(
-  { "end" },
+  { "set;auto=1;cursor=1" },
   protocol_commands(),
   "a pager key leaves ordinary reading active while the pager remains open"
 )
@@ -211,7 +212,7 @@ input_listener("\r")
 mode = "n"
 vim.wait(20)
 equal(
-  { "end", "set;auto=0;cursor=0" },
+  { "set;auto=1;cursor=1", "set;auto=0;cursor=0" },
   protocol_commands(),
   "the key which closes a pager restores semantic policy afterwards"
 )
@@ -224,7 +225,7 @@ leave_command_line(false)
 input_listener("\r")
 vim.wait(20)
 equal(
-  { "end", "set;auto=0;cursor=0" },
+  { "set;auto=1;cursor=1", "set;auto=0;cursor=0" },
   protocol_commands(),
   "a hit-enter key restores semantic policy before the editor redraws"
 )
@@ -237,7 +238,7 @@ leave_command_line(false)
 input_listener("y")
 vim.wait(20)
 equal(
-  { "end", "set;auto=0;cursor=0" },
+  { "set;auto=1;cursor=1", "set;auto=0;cursor=0" },
   protocol_commands(),
   "answering a confirmation restores semantic policy before the editor redraws"
 )
@@ -251,7 +252,7 @@ input_listener("opaque input")
 mode = "n"
 vim.wait(20)
 equal(
-  { "end", "set;auto=0;cursor=0" },
+  { "set;auto=1;cursor=1", "set;auto=0;cursor=0" },
   protocol_commands(),
   "leaving a pager restores semantic policy without inspecting its dismissal key"
 )
@@ -289,7 +290,7 @@ vim.api.nvim_exec_autocmds("SafeState", { modeline = false })
 vim.wait(20)
 equal(
   {
-    "end",
+    "set;auto=1;cursor=1",
     "set;auto=0;cursor=0",
   },
   protocol_commands(),

@@ -46,7 +46,7 @@ function M.check()
     vim.health.info("SearchWrapped is unavailable; search counts work without wrap announcements")
   end
 
-  vim.health.info("Protocol version 1 is one-way, so terminal consumer reception cannot be queried")
+  vim.health.info("Semantic output requires a session token from a single attached UI")
 end
 
 return M
