@@ -287,9 +287,9 @@ The terminal transport requires Neovim 0.12 or newer, API level 14, and
 are feature-detected and have bounded fallbacks.
 
 Semantic output requires a token from a single attached UI. A disabled view
-or a receiver without token support uses ordinary terminal reading. After
-re-enabling accessibility in Lector, use :LectorAccessibilityEnable to
-request a fresh token. Lector announces the first activation.
+or a receiver without token support uses ordinary terminal reading. Lector
+announces the first activation. When you toggle the view back on in Lector,
+the plugin automatically obtains a fresh token and resumes semantic reading.
 
 Protocol specification: https://github.com/n0ot/lector.nvim/blob/master/PROTOCOL.md
 Lector screen reader: https://github.com/n0ot/lector
