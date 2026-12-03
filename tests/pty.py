@@ -217,7 +217,7 @@ def check_capability_negotiation(runtime: Path, state_home: Path) -> None:
         session.clear()
         session.send(b"j")
         session.wait_for_event("blank")
-        assert not QUERY.search(session.output), "cursor movement retried negotiation"
+        assert PREFIX + TOKEN + b";enable" not in session.output, "navigation repeated activation"
 
         session.capabilities = b";token=" + TOKEN + b";cue=blank;link=1;inline=link"
         session.send(b"k\x1b[O")
@@ -268,6 +268,41 @@ def check_capability_negotiation(runtime: Path, state_home: Path) -> None:
         session.close()
 
 
+def check_receiver_toggle(runtime: Path, state_home: Path) -> None:
+    fresh = b"b" * 32
+    session = Nvim(runtime, state_home)
+    try:
+        session.wait_for_event("unnamed buffer")
+        session.send(b":edit fixture.txt\r")
+        session.send(b":call setline(1, ['first', 'second'])\rgg")
+        session.clear()
+        session.capabilities = b";disabled=1"
+        session.wait_for_output(PREFIX + b"query;")
+        session.pump(0.15)
+        session.clear()
+        session.send(b"j")
+        assert TOKEN not in session.output, "revoked session still sent semantic output"
+
+        session.capabilities = b";token=" + fresh
+        session.wait_for_output(PREFIX + fresh + b";enable")
+        session.wait_for_output(PREFIX + fresh + b";set;auto=0;cursor=0")
+        session.clear()
+        session.send(b"k")
+        session.wait_for_output(PREFIX + fresh + b";line;indent=0;6669727374")
+        assert b";enable" not in session.output, "line navigation repeated activation"
+
+        # Both toggles can occur between checks, so no disabled reply arrives.
+        replacement = b"c" * 32
+        session.capabilities = b";token=" + replacement
+        session.wait_for_output(PREFIX + replacement + b";enable")
+        session.wait_for_output(PREFIX + replacement + b";set;auto=0;cursor=0")
+        session.clear()
+        session.send(b"j")
+        session.wait_for_output(PREFIX + replacement + b";line;indent=0;7365636f6e64")
+    finally:
+        session.close()
+
+
 def main() -> int:
     if not shutil.which(NVIM):
         print("skipped: nvim is not installed")
@@ -275,6 +310,7 @@ def main() -> int:
 
     runtime = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="lector-nvim-pty-") as directory:
+        check_receiver_toggle(runtime, Path(directory))
         check_capability_negotiation(runtime, Path(directory))
         session = Nvim(runtime, Path(directory))
         try:

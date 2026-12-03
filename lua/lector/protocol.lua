@@ -13,6 +13,10 @@ local session_channel
 local capabilities = {}
 local enabled = false
 local query_on_activation = true
+local refresh_timer
+local query_time = 0
+local refresh_ms = 500
+local reply_timeout_ms = 5000
 
 local function hex_encode(text)
   return (text:gsub(".", function(character)
@@ -160,11 +164,26 @@ function M.say(text, links)
 end
 
 function M.reset_capabilities()
+  if refresh_timer then
+    vim.fn.timer_stop(refresh_timer)
+    refresh_timer = nil
+  end
   pending_query = nil
   session_channel = nil
   capabilities = {}
   enabled = false
   query_on_activation = true
+end
+
+local function send_query()
+  query_time = vim.uv.now()
+  next_query_id = next_query_id + 1
+  pending_query = tostring(next_query_id)
+  if transmit("query;" .. pending_query) then
+    return true
+  end
+  pending_query = nil
+  return false
 end
 
 function M.query_capabilities()
@@ -175,13 +194,26 @@ function M.query_capabilities()
   if not session_channel then
     return false
   end
-  next_query_id = next_query_id + 1
-  pending_query = tostring(next_query_id)
-  if transmit("query;" .. pending_query) then
-    return true
+  return send_query()
+end
+
+-- The host can revoke or replace a token while the editor stays focused.
+-- Only monitor a receiver that has answered on this UI. Keep the current
+-- session usable during refresh and give slow replies time to arrive.
+local function monitor_permission()
+  if refresh_timer then
+    return
   end
-  pending_query = nil
-  return false
+  refresh_timer = vim.fn.timer_start(refresh_ms, function(id)
+    if id ~= refresh_timer then
+      return
+    end
+    if single_channel() ~= session_channel then
+      M.reset_capabilities()
+    elseif not pending_query or vim.uv.now() - query_time >= reply_timeout_ms then
+      send_query()
+    end
+  end, { ["repeat"] = -1 })
 end
 
 function M.receive_capabilities(sequence, channel)
@@ -203,12 +235,23 @@ function M.receive_capabilities(sequence, channel)
     reported[name] = value
   end
   pending_query = nil
+  if reported.disabled == "1" then
+    capabilities = {}
+    enabled = false
+    monitor_permission()
+    return false, "disabled"
+  end
   if reported.disabled or not reported.token or #reported.token ~= 32
     or not reported.token:match("^[0-9a-f]+$") then
     return false
   end
+  local changed = reported.token ~= capabilities.token
   capabilities = reported
-  return true
+  monitor_permission()
+  if changed then
+    enabled = false
+  end
+  return changed
 end
 
 local function indentation_field(indentation)
